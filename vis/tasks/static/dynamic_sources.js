@@ -49,7 +49,7 @@ function dynamicRestoreDraft() {
 async function dynamicCostPost(path, payload) {
   const response = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || '成本请求失败');
+  if (!response.ok) throw new Error(GeoUI.t(data.error || '成本请求失败'));
   return data;
 }
 
@@ -69,8 +69,8 @@ function dynamicRenderCost() {
       <div class="ds-count"><span data-ui-text>城市累计消耗 · 动静态合计</span><b data-ui-output>${esc(metric(dynamicCostActual?.cumulative))}</b><small data-ui-text>共享成本日志，不按任务类型拆分</small></div>
     </div>
     <p class="ds-note" data-ui-text>统计范围：当前 World／城市版本的 Google Routes API。费用沿用静态参考单价，不扣账户免费额度，不含模型费用；缓存命中不重复计费。</p>
-    ${dynamicCostPreview?.cost_preview?.candidate_exhausted_attempts?.length ? `<p class="ds-note">${dynamicCostPreview.cost_preview.candidate_exhausted_attempts.length} / ${dynamicCostPreview.cost_preview.sampled_attempts} 次来源抽样没有替代候选，已从同类剩余静态来源补选；每个来源在同一情景内最多尝试一次。</p>` : ''}
-    ${dynamicCostPreview?.cost_preview?.source_pool_shortfalls?.length ? `<p class="ds-note">${dynamicCostPreview.cost_preview.source_pool_shortfalls.length} 个类型情景遍历剩余来源后仍未达到目标。本次为不足量预估，不代表完整目标的成本。</p>` : ''}
+    ${dynamicCostPreview?.cost_preview?.candidate_exhausted_attempts?.length ? `<p class="ds-note" data-ui-output>${dynamicCostPreview.cost_preview.candidate_exhausted_attempts.length} / ${dynamicCostPreview.cost_preview.sampled_attempts} 次来源抽样没有替代候选，已从同类剩余静态来源补选；每个来源在同一情景内最多尝试一次。</p>` : ''}
+    ${dynamicCostPreview?.cost_preview?.source_pool_shortfalls?.length ? `<p class="ds-note" data-ui-output>${dynamicCostPreview.cost_preview.source_pool_shortfalls.length} 个类型情景遍历剩余来源后仍未达到目标。本次为不足量预估，不代表完整目标的成本。</p>` : ''}
     <p role="status" data-ui-output>${esc(dynamicCostError || (dynamicCostBusy ? '正在处理成本预演／确认，请稍候…' : dynamicCostConfirmed ? '成本已确认，可以构建。' : '预估不含额外构造失败和服务重试，实际消耗可能超出观测范围。'))}</p>
     <button class="nav-btn" id="ds-cost-confirm" ${!dynamicCostPreview || dynamicCostBusy || dynamicCostConfirmed ? 'disabled' : ''} onclick="dynamicConfirmCost()" data-ui-output>${dynamicCostConfirmed ? '✓ 成本已确认' : '确认 Google API 成本'}</button>
     <button class="nav-btn" ${dynamicCostBusy ? 'disabled' : ''} onclick="dynamicLoadCost()" data-ui-text>重新预估</button>`;
@@ -113,7 +113,7 @@ async function dynamicLoadCost() {
     dynamicCostPreview = data;
   } catch(error) {
     if (revision !== dynamicConfigRevision || token !== dynamicConfirmed?.token) return;
-    dynamicCostError = `成本预估失败：${error.message}`;
+    dynamicCostError = GeoUI.t('成本预估失败：{error}', {error: error.message});
   }
   dynamicCostBusy = false;
   dynamicRenderCost();
@@ -129,9 +129,9 @@ const dynamicTypeNames = {route_planning:'路线', multi_entity:'多主体', iti
 async function dynamicJSON(url) {
   const response = await fetch(url);
   if (!(response.headers.get('content-type') || '').includes('application/json'))
-    throw new Error(`接口未返回 JSON（HTTP ${response.status}），请确认后端已更新并刷新页面。`);
+    throw new Error(GeoUI.t('接口未返回 JSON（HTTP {status}），请确认后端已更新并刷新页面。', {status: response.status}));
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || '读取失败');
+  if (!response.ok) throw new Error(GeoUI.t(data.error || '读取失败'));
   return data;
 }
 
@@ -162,27 +162,43 @@ async function showDynamicSources() {
     const data = await dynamicJSON(`/api/dynamic/overview?city=${encodeURIComponent(city)}&batch=${encodeURIComponent(currentBatch || 'latest')}`);
     if (currentView !== 'tasks' || request !== dynamicSourceRequest || selectedTaskType() !== 'dynamic_replanning') return;
     dynamicOverviewData = data;
+    const demoExamples = data.demo_examples || [];
+    const visibleFolders = new Set(manifestData.tasks.map(task => task.folder_ref));
+    const additionalExamples = demoExamples.filter(task => !visibleFolders.has(task.folder_ref));
+    if (additionalExamples.length) {
+      manifestData.tasks = [...manifestData.tasks, ...additionalExamples];
+      renderTaskList();
+    }
     const target = document.getElementById('dynamic-source-summary');
     if (!target) return;
     const types = Object.keys(dynamicTypeNames).filter(k=>k !== 'unknown' || data.counts.unknown);
-    target.innerHTML = `<p class="ds-subtitle">${esc(data.world_id)} · ${esc(city || '全部城市')} · ${esc(data.batch === 'latest' ? '当前批次汇总（每城最新动态批次）' : data.batch)}</p>
+    target.innerHTML = `<p class="ds-subtitle">${esc(data.world_id)} · ${esc(city || GeoUI.t('全部城市'))} · ${esc(data.batch === 'latest' ? GeoUI.t('当前批次汇总（每城最新动态批次）') : data.batch)}</p>
       <div class="ds-counts ds-overview-totals"><div class="ds-count ds-total"><span data-ui-text>已有动态任务</span><b>${data.total}<small data-ui-text> 条</small></b></div>${city ? '' : `<div class="ds-count"><span data-ui-text>已有任务的城市</span><b>${data.populated_cities}<small> / ${data.cities.length}</small></b></div>`}</div>
-      <div class="ds-guide"><b data-ui-text>操作指引</b><p>${city ? '点击左侧任务查看详情。需要扩增时，在下方按来源类型设置派生目标并确认，再点击左侧“生成任务”。' : '点击“进入城市”查看任务并配置扩增。进入城市或确认配置都不会自动生成任务。'}</p></div>
+      <div class="ds-guide"><b data-ui-text>操作指引</b><p data-ui-text>${city ? '点击左侧任务查看详情。需要扩增时，在下方按来源类型设置派生目标并确认，再点击左侧“生成任务”。' : '点击“进入城市”查看任务并配置扩增。进入城市或确认配置都不会自动生成任务。'}</p></div>
       ${!data.total ? '<p class="ds-empty" data-ui-text>当前范围暂无动态任务。生成后，将在这里按城市与静态来源类型展示。</p>' : ''}
       ${city ? '' : '<h3 class="ds-section-title" data-ui-text>城市分布</h3>'}
       ${city ? '<button class="nav-btn" onclick="dynamicSelectCity(\'\')" data-ui-text>← 返回全部城市</button>' : ''}
-      <div class="ds-city-grid">${(city ? [] : data.cities).map(c=>`<div class="ds-city-card"><div><b>${esc(c.name)}</b><span>${c.count} 条动态任务</span></div><div class="ds-city-actions"><button class="nav-btn" data-city="${escAttr(c.city_id)}" onclick="dynamicSelectCity(this.dataset.city)" data-ui-text>进入城市</button></div></div>`).join('')}</div>
-      <h3 class="ds-section-title">${city ? '当前城市动态任务来源组成' : '来源组成'} <button class="nav-btn" onclick="dynamicFilterType('')" data-ui-text>显示全部</button></h3>
+      <div class="ds-city-grid">${(city ? [] : data.cities).map(c=>`<div class="ds-city-card"><div><b>${esc(c.name)}</b><span data-ui-output>${c.count} 条动态任务</span></div><div class="ds-city-actions"><button class="nav-btn" data-city="${escAttr(c.city_id)}" onclick="dynamicSelectCity(this.dataset.city)" data-ui-text>进入城市</button></div></div>`).join('')}</div>
+      ${demoExamples.length ? `<section id="dynamic-demo-examples">
+        <h3 class="ds-section-title" data-ui-text>演示示例</h3>
+        <div class="ds-city-grid">${demoExamples.map(example=>`<div class="ds-city-card">
+          <div><b>${esc(example.city_id === 'shanghai_smoke' ? GeoUI.t('上海') : example.city_id)}</b>
+          <span data-ui-output>${esc(dynamicTypeNames[example.summary?.base_task_type] || dynamicTypeNames.unknown)}</span></div>
+          <div class="ds-city-actions"><button class="nav-btn" data-folder="${escAttr(example.folder_ref)}"
+            onclick="selectTask(this.dataset.folder)" data-ui-text>查看演示题目</button></div>
+        </div>`).join('')}</div>
+      </section>` : ''}
+      <h3 class="ds-section-title"><span data-ui-text>${city ? '当前城市动态任务来源组成' : '来源组成'}</span> <button class="nav-btn" onclick="dynamicFilterType('')" data-ui-text>显示全部</button></h3>
       <p data-ui-text>统计当前所选动态批次，不包含其他动态批次。</p>
-      <div class="ds-counts">${types.map(k=>`<button class="ds-count ds-type-button" onclick="dynamicFilterType('${k}')"><span>${dynamicTypeNames[k]}${k==='unknown'?'':'派生'}</span><b>${data.counts[k] || 0}</b></button>`).join('')}</div><p id="ds-filter-note" data-ui-text>点击来源类别，筛选左侧动态任务列表。</p>
-      <details><summary data-ui-text>查看实际静态来源批次</summary><div class="ds-table-wrap"><table><thead><tr><th data-ui-text>城市</th><th data-ui-text>静态来源类型</th><th data-ui-text>静态来源批次</th><th data-ui-text>已派生动态任务</th></tr></thead><tbody>${data.rows.length ? data.rows.map(r=>`<tr><td>${esc(r.city_id)}</td><td data-ui-output>${dynamicTypeNames[r.task_type]}</td><td>${esc(r.source_batch || '来源批次未记录')}</td><td>${r.count}</td></tr>`).join('') : '<tr><td colspan="4" data-ui-text>暂无来源记录</td></tr>'}</tbody></table></div></details>
+      <div class="ds-counts">${types.map(k=>`<button class="ds-count ds-type-button" onclick="dynamicFilterType('${k}')"><span data-ui-output>${dynamicTypeNames[k]}</span><b>${data.counts[k] || 0}</b></button>`).join('')}</div><p id="ds-filter-note" data-ui-text>点击来源类别，筛选左侧动态任务列表。</p>
+      <details><summary data-ui-text>查看实际静态来源批次</summary><div class="ds-table-wrap"><table><thead><tr><th data-ui-text>城市</th><th data-ui-text>静态来源类型</th><th data-ui-text>静态来源批次</th><th data-ui-text>已派生动态任务</th></tr></thead><tbody>${data.rows.length ? data.rows.map(r=>`<tr><td>${esc(r.city_id)}</td><td data-ui-output>${dynamicTypeNames[r.task_type]}</td><td>${esc(r.source_batch || GeoUI.t('来源批次未记录'))}</td><td>${r.count}</td></tr>`).join('') : '<tr><td colspan="4" data-ui-text>暂无来源记录</td></tr>'}</tbody></table></div></details>
       ${city ? '<div id="dynamic-config"></div>' : ''}`;
     if (city) {
       const name = data.cities.find(c=>c.city_id===city)?.name || city;
-      document.querySelector('.dynamic-sources h2').textContent = name + ' · 动态任务';
+      document.querySelector('.dynamic-sources h2').textContent = GeoUI.t('{city} · 动态任务', {city:name});
       document.querySelector('.dynamic-sources .ds-badge')?.remove();
       const cityLabel = document.getElementById('city-filter').selectedOptions[0]?.textContent || name;
-      document.querySelector('.ds-subtitle').textContent = `${data.world_id} · ${cityLabel} · ${document.getElementById('batch-filter').selectedOptions[0]?.textContent || '暂无动态批次'}`;
+      document.querySelector('.ds-subtitle').textContent = `${data.world_id} · ${cityLabel} · ${document.getElementById('batch-filter').selectedOptions[0]?.textContent || GeoUI.t('暂无动态批次')}`;
       await dynamicRenderConfig();
     }
   } catch(error) {
@@ -192,9 +208,12 @@ async function showDynamicSources() {
 }
 
 function dynamicFilterType(kind) {
-  dynamicOverviewFilter = kind ? new Set(dynamicOverviewData?.folders[kind] || []) : null;
+  const examples = (dynamicOverviewData?.demo_examples || [])
+    .filter(example => (example.summary?.base_task_type || 'unknown') === kind)
+    .map(example => example.folder_ref);
+  dynamicOverviewFilter = kind ? new Set([...(dynamicOverviewData?.folders[kind] || []), ...examples]) : null;
   filterTasks();
-  document.getElementById('ds-filter-note').textContent = kind ? `左侧正在显示：${dynamicTypeNames[kind]}派生的动态任务。` : '左侧显示全部来源类别。';
+  document.getElementById('ds-filter-note').textContent = kind ? GeoUI.t('左侧正在显示：{type}派生的动态任务。', {type:GeoUI.t(dynamicTypeNames[kind])}) : '左侧显示全部来源类别。';
 }
 
 async function dynamicSelectCity(city) {
@@ -225,7 +244,7 @@ function dynamicSyncGate() {
   const button = document.getElementById('gen-start');
   if (button) button.disabled = !!reason;
   const wrap = document.getElementById('gen-start-wrap');
-  if (wrap) { wrap.title=reason; wrap.dataset.tooltip=reason; wrap.classList.toggle('has-tooltip',!!reason); }
+  if (wrap) { wrap.title=GeoUI.t(reason); wrap.dataset.tooltip=GeoUI.t(reason); wrap.classList.toggle('has-tooltip',!!reason); }
   const status = document.getElementById('gen-cmd');
   if (status && !generationIsActive()) status.textContent = reason || `配置与成本已确认 · 本次新增 ${dynamicConfirmed.count} 条`;
 }
@@ -262,7 +281,7 @@ async function dynamicRenderConfig() {
     if (!host.isConnected || revision!==dynamicConfigRevision) return;
     dynamicPool=pool;
     if (dynamicConfirmed?.fingerprint !== pool.fingerprint) dynamicInvalidate();
-document.getElementById('ds-pool').innerHTML=`<div class="ds-table-wrap"><table class="ds-target-table"><thead><tr><th data-ui-text>类型</th><th data-ui-text>静态来源批次（默认最新）</th><th data-ui-text>静态总题数</th><th data-ui-text>当前动态数（占比）</th><th data-ui-text>派生目标总量</th></tr></thead><tbody>${pool.rows.map(r=>`<tr><td data-ui-output>${dynamicTypeNames[r.task_type]}</td><td>${esc(r.batch||'无批次')}</td><td>${r.static_total}</td><td>${r.current}（${r.static_total ? (100*r.current/r.static_total).toFixed(1) : '0.0'}%）</td><td><div class="ds-target-input"><select id="ds-mode-${r.task_type}" aria-label="${dynamicTypeNames[r.task_type]}目标方式" onchange="dynamicInvalidate();dynamicPreview()"><option value="count" data-ui-text>数量</option><option value="ratio" data-ui-text>比例（%）</option></select><input id="ds-value-${r.task_type}" aria-label="${dynamicTypeNames[r.task_type]}派生目标" type="number" min="0" value="${r.current}" oninput="dynamicInvalidate();dynamicPreview()"></div><small id="ds-result-${r.task_type}" data-ui-output></small></td></tr>`).join('')}</tbody></table></div>`;
+document.getElementById('ds-pool').innerHTML=`<div class="ds-table-wrap"><table class="ds-target-table"><thead><tr><th data-ui-text>类型</th><th data-ui-text>静态来源批次（默认最新）</th><th data-ui-text>静态总题数</th><th data-ui-text>当前动态数（占比）</th><th data-ui-text>派生目标总量</th></tr></thead><tbody>${pool.rows.map(r=>`<tr><td data-ui-output>${dynamicTypeNames[r.task_type]}</td><td>${esc(r.batch||GeoUI.t('无批次'))}</td><td>${r.static_total}</td><td>${r.current}（${r.static_total ? (100*r.current/r.static_total).toFixed(1) : '0.0'}%）</td><td><div class="ds-target-input"><select id="ds-mode-${r.task_type}" aria-label="${escAttr(GeoUI.t('{type}目标方式', {type:GeoUI.t(dynamicTypeNames[r.task_type])}))}" onchange="dynamicInvalidate();dynamicPreview()"><option value="count" data-ui-text>数量</option><option value="ratio" data-ui-text>比例（%）</option></select><input id="ds-value-${r.task_type}" aria-label="${escAttr(GeoUI.t('{type}派生目标', {type:GeoUI.t(dynamicTypeNames[r.task_type])}))}" type="number" min="0" value="${r.current}" oninput="dynamicInvalidate();dynamicPreview()"></div><small id="ds-result-${r.task_type}" data-ui-output></small></td></tr>`).join('')}</tbody></table></div>`;
     for(const row of pool.rows) {
       const spec=dynamicConfirmed?.targets[row.task_type] || dynamicDraftTargets[row.task_type];
       const mode=document.getElementById(`ds-mode-${row.task_type}`), value=document.getElementById(`ds-value-${row.task_type}`);
@@ -310,8 +329,8 @@ function dynamicPreview() {
   button.disabled=!valid||additional<1||generationIsActive()||busy||!!dynamicConfirmed;
   button.textContent=busy?'正在确认…':dynamicConfirmed?'✓ 派生配置已确认':'确认派生配置';
   button.classList.toggle('ds-confirmed',!!dynamicConfirmed&&!busy);
-  button.title=busy?'正在核对静态来源':dynamicConfirmed?'配置已确认，请继续查看下方成本':
-    generationIsActive()?'当前任务正在构建':!valid?'请修正无效的派生目标':additional<1?'至少增加一条派生任务后才能确认':'配置有效，点击确认后查看 Google API 成本';
+  button.title=GeoUI.t(busy?'正在核对静态来源':dynamicConfirmed?'配置已确认，请继续查看下方成本':
+    generationIsActive()?'当前任务正在构建':!valid?'请修正无效的派生目标':additional<1?'至少增加一条派生任务后才能确认':'配置有效，点击确认后查看 Google API 成本');
 }
 
 async function dynamicConfirm() {
@@ -327,7 +346,7 @@ async function dynamicConfirm() {
   const response=await fetch('/api/dynamic/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({city:document.getElementById('city-filter').value,admission:dynamicAdmission,fingerprint:dynamicPool?.fingerprint,targets,mode:document.querySelector('input[name="gen-mode"]:checked')?.value||'new',batch:currentBatch||''})});
   const result=await response.json();
   if(revision!==dynamicConfigRevision)return;
-  if(!response.ok) {dynamicInvalidate();document.getElementById('dynamic-config-status').textContent=result.error||'确认失败';return;}
+  if(!response.ok) {dynamicInvalidate();document.getElementById('dynamic-config-status').textContent=GeoUI.t(result.error || '确认失败');return;}
   dynamicConfirmed=result; document.getElementById('gen-count').value=result.count;
   document.getElementById('dynamic-config-status').textContent=`配置已确认 · 本次新增 ${result.count} 条 · 正在读取成本…`;
   dynamicSyncGate();
@@ -341,7 +360,7 @@ async function dynamicConfirm() {
   }
   } catch(error) {
     if(revision!==dynamicConfigRevision)return;
-    dynamicInvalidate();document.getElementById('dynamic-config-status').textContent=`确认失败：${error.message}`;
+    dynamicInvalidate();document.getElementById('dynamic-config-status').textContent=GeoUI.t('确认失败：{error}', {error: error.message});
   } finally {
     if(dynamicConfirmBusyRevision===revision)dynamicConfirmBusyRevision=null;
     if(button?.isConnected && revision===dynamicConfigRevision){

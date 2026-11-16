@@ -11,13 +11,13 @@ from task_module.generator import TaskGenerator
 
 def test_unmigrated_generation_is_rejected_before_world_or_provider_access(tmp_path):
     api = module.GenerationHTTP(SimpleNamespace(), tmp_path, {'city': 'test_city'})
-    api._read_json_body = lambda: {'task_type': 'dynamic_replanning'}
+    api._read_json_body = lambda: {'task_type': 'unsupported_task'}
     errors = []
     api._error = lambda message, status: errors.append((message, status))
     api.handle('POST', '/api/generate')
     assert errors == [('Pending migration and integration for this task type.', 501)]
-    with pytest.raises(NotImplementedError, match='dynamic_replanning'):
-        TaskGenerator(TaskGeneratorConfig(task_type_counts={'dynamic_replanning': 1})).generate()
+    with pytest.raises(NotImplementedError, match='unsupported_task'):
+        TaskGenerator(TaskGeneratorConfig(task_type_counts={'unsupported_task': 1})).generate()
 
 
 def test_job_status_cannot_escape_job_directory(tmp_path):

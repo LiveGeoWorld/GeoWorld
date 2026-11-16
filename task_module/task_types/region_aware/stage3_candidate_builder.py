@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_right
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,6 +41,60 @@ def _phrase_matches(phrase: str, text: str) -> bool:
     if re.search(r"[\u3400-\u9fff]", normalized_phrase):
         return normalized_phrase.replace(" ", "") in normalized_text.replace(" ", "")
     return re.search(rf"(?<!\w){re.escape(normalized_phrase)}(?!\w)", normalized_text) is not None
+
+
+def _writer_excerpt_spans(text: str, phrases: list[str]) -> list[tuple[int, int, str]]:
+    """Find recall-equivalent matches while keeping their original text offsets."""
+    normalized, offsets = [], []
+    for offset, char in enumerate(text):
+        for part in unicodedata.normalize('NFKD', char).casefold():
+            if unicodedata.combining(part):
+                continue
+            if part.isalnum() or part == '_' or '\u3400' <= part <= '\u9fff':
+                normalized.append(part)
+                offsets.append(offset)
+            elif normalized and normalized[-1] != ' ':
+                normalized.append(' ')
+                offsets.append(offset)
+    searchable = ''.join(normalized)
+    compact_offsets = [offset for token, offset in zip(normalized, offsets) if token != ' ']
+    compact = searchable.replace(' ', '')
+    separators = list(re.finditer(r'(?<=[.!?。！？])\s+|\n+', text))
+    starts = [0, *(m.end() for m in separators)]
+    ends = [*(m.start() for m in separators), len(text)]
+    spans = []
+    for phrase in phrases:
+        needle = _normalized_search_text(phrase)
+        if not needle:
+            continue
+        chinese = bool(re.search(r'[\u3400-\u9fff]', needle))
+        haystack, positions = (compact, compact_offsets) if chinese else (searchable, offsets)
+        pattern = re.escape(needle.replace(' ', '')) if chinese else rf'(?<!\w){re.escape(needle)}(?!\w)'
+        for hit in re.finditer(f'(?=({pattern}))', haystack):
+            left, right = positions[hit.start(1)], positions[hit.end(1) - 1] + 1
+            index = bisect_right(starts, left) - 1
+            start, end = starts[index], ends[index]
+            if right > end or end - start > 350:
+                start = max(0, (left + right - 350) // 2)
+                end = min(len(text), max(right, start + 350))
+                start = max(0, min(start, end - 350))
+                if start and text[start - 1].isalnum() and text[start].isalnum():
+                    edge = re.search(r'\W', text[start:left])
+                    if edge:
+                        start += edge.end()
+                if end < len(text) and text[end - 1].isalnum() and text[end].isalnum():
+                    edge = re.search(r'\W', text[right:end][::-1])
+                    if edge:
+                        end -= edge.start()
+            spans.append((start, end, phrase))
+    merged = []
+    for start, end, phrase in sorted(spans):
+        if merged and start < merged[-1][1]:
+            prior_start, prior_end, prior_phrase = merged[-1]
+            merged[-1] = (prior_start, max(prior_end, end), prior_phrase)
+        else:
+            merged.append((start, end, phrase))
+    return merged
 
 
 def _full_public_name_matches(left: Any, right: Any) -> bool:
@@ -224,17 +279,12 @@ class Stage3CandidateBuilder:
             url = document.get("source_url") or document.get("final_url")
             if not url:
                 continue
-            sentences = re.split(r"(?<=[.!?。！？])\s+|\n+", str(document.get("visible_text") or "").strip())
-            for phrase in phrases:
-                hits = (sentence for sentence in sentences
-                        if 20 <= len(sentence) <= 350 and _phrase_matches(phrase, sentence))
-                for sentence in hits:
-                    key = (url, sentence)
-                    if key not in seen:
-                        seen.add(key)
-                        excerpts.append({"source_url": url, "matched_phrase": phrase, "excerpt": sentence})
-                    if sum(item["matched_phrase"] == phrase and item["source_url"] == url for item in excerpts) >= 3:
-                        break
+            text = str(document.get('visible_text') or '').strip()
+            for start, end, phrase in _writer_excerpt_spans(text, phrases):
+                excerpt = text[start:end].strip()
+                if excerpt not in seen:
+                    seen.add(excerpt)
+                    excerpts.append({'source_url': url, 'matched_phrase': phrase, 'excerpt': excerpt})
         return excerpts
 
     def allowed_primary_types(self, rule_id: str) -> list[str]:

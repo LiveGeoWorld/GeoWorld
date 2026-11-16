@@ -76,6 +76,36 @@ def _rows(app):
         return [dict(category='会话', **app.get_contact(contact_name=p.get('name', '')), **app.get_conversation_history(p.get('character_id', ''), limit=100000)) for p in app._sandbox.get('participants', [])]
     return []
 
+def checkpoints(root, reference, event_mode="shared_world"):
+    from app.runtime.episode import event_checkpoints, load_event_timeline
+    from app.runtime.shared_events import validate_event_mode
+
+    validate_event_mode(event_mode)
+    folder = resolve_folder(root, reference)
+    task = read_json(folder / "task.json")
+    start, deadline, times = None, None, []
+    if task["task_type"] == "dynamic_replanning":
+        sandbox = folder / "task_sandbox.json"
+        gt = read_json(sandbox) if sandbox.exists() else {}
+        events, own, _, start, deadline, _ = load_event_timeline(folder, task, gt, event_mode)
+        env = Environment()
+        env.load_dynamic_events(events, required_event_ids={event["event_id"] for event in own})
+        if start:
+            env.time_manager.set_virtual_time(start)
+        start = env.time_manager.virtual_time_iso()
+        if deadline:
+            env.planning_deadline = env.time_manager._parse_time(deadline)
+        times = event_checkpoints(env)
+    return {"time": start, "planning_deadline": deadline, "nodes": _checkpoint_rows(start, times)}
+
+
+def _checkpoint_rows(start, times):
+    return [dict(index=0, label="Initial state", time=start)] + [
+        dict(index=index, label=f"Event checkpoint {index}", time=stamp)
+        for index, stamp in enumerate(times, 1)
+    ]
+
+
 def preview(root, reference, node=0, event_mode="shared_world"):
     folder = resolve_folder(root, reference)
     (env, errors, task, sandbox, start) = _environment(folder,event_mode)
@@ -121,4 +151,4 @@ def preview(root, reference, node=0, event_mode="shared_world"):
                 source_ref = ''
     except ValueError:
         source_ref = ''
-    return dict(task_id=task.get('task_id'), mode='dynamic' if task['task_type'] == 'dynamic_replanning' else 'static', time=env.time_manager.virtual_time_iso() or start, nodes=[dict(index=0, label='Initial state', time=start)] + [dict(index=i, label=f'Event checkpoint {i}', time=t) for (i, t) in enumerate(times, 1)], node=node, apps=apps, source_folder=source_ref)
+    return dict(task_id=task.get('task_id'), mode='dynamic' if task['task_type'] == 'dynamic_replanning' else 'static', time=env.time_manager.virtual_time_iso() or start, nodes=_checkpoint_rows(start, times), node=node, apps=apps, source_folder=source_ref)

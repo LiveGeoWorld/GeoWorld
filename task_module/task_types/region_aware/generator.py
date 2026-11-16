@@ -40,6 +40,9 @@ from task_module.task_types.route_planning.sampler import RouteSampler
 from task_module.task_types.region_aware.sampler import RegionSampler, activity_for_constraints
 from task_module.task_types.region_aware.kb_manager import CulturalKB, list_available_cities
 from task_module.task_types.region_aware.constraint_builder import build_scenario
+from task_module.task_types.region_aware.static_calendar import (
+    CalendarSelectionError, StaticRegionCalendar, apply_calendar_date,
+)
 from task_module.task_types.region_aware.validator import run_audit
 from task_module.task_types.region_aware.prompts import build_enrich_prompt
 from task_module.task_types.region_aware.solver import region_decision_identity, solve_region_plan
@@ -219,6 +222,7 @@ Write the complete request in natural English from the traveler's perspective or
 - You may combine related conditions naturally in one sentence, but must not omit, relax, strengthen, or invent conditions.
 - Express prices, services, areas, place types, and opening hours as natural, real-life travel needs.
 - You may combine related constraints in one natural sentence, but must not omit, relax, strengthen, or add conditions.
+- Express the task time in local time. If `date_time.include_calendar_date` is false, give only the weekday and time. If it is true, give the selected calendar date and time.
 - Do not invent a deadline from the supplied time unless a public constraint explicitly makes it a deadline.
 
 Return JSON only. Output one JSON object:
@@ -1228,6 +1232,12 @@ class RegionAwareGenerator(BaseTaskGenerator):
             timeout_seconds=int(endpoint.get("request_timeout_seconds") or 90),
             endpoint_name=endpoint_name, pricing_reference=endpoint.get("pricing_reference"),
         )
+        stage2_rows = {row["rule_id"]: row for row in bindings_asset["assessments"]}
+        calendar = StaticRegionCalendar(
+            self.city_id, bindings_path, rules_path.with_name("wikivoyage_source_snapshot.json"),
+            bindings_asset["poi_type_catalog"], prompt_client,
+            lambda entry: _append_model_call_log(self.output_dir / "stage3_calendar_calls.json", entry),
+        )
 
         slot_attempt = 0
         while len(tasks) < count and pools:
@@ -1299,6 +1309,21 @@ class RegionAwareGenerator(BaseTaskGenerator):
             base_time_context = assigned_time_context(
                 pending_task_id, self.city_id, str(city_record.get("timezone") or "UTC"),
             )
+            try:
+                year = datetime.fromisoformat(base_time_context["instruction_time"]).year
+                allowed_dates = calendar.allowed_dates(builder.rules_by_id[rule_id], stage2_rows[rule_id], year)
+            except (CalendarSelectionError, KeyError, OSError) as exc:
+                _append_model_call_log(self.output_dir / "stage3_calendar_calls.json", {
+                    "rule_id": rule_id, "status": "skipped", "reason": str(exc),
+                })
+                pools = [item for item in pools if str(item["rule_id"]) != rule_id]
+                continue
+            contexts = [base_time_context]
+            if allowed_dates is not None:
+                date_order = list(allowed_dates)
+                date_rng = random.Random(self.attempt_seed(task_index, slot_attempt))
+                date_rng.shuffle(date_order)
+                contexts = [apply_calendar_date(base_time_context, day) for day in date_order]
             route_places_by_id = {
                 str(place.get("place_id") or ""): place
                 for place in [target_place, *local_places, *[item["place"] for item in matched]]
@@ -1308,14 +1333,34 @@ class RegionAwareGenerator(BaseTaskGenerator):
                 list(route_places_by_id.values()),
             )
             route_index = _stage3_route_index(read_json(shared_route_cache.cache_path))
-            time_context = base_time_context
             district_names = _region_district_names(self.world)
-            weekday_index = _region_weekday_index(time_context)
-            selected = _select_region_public_constraints(
-                target_place, [item["place"] for item in matched], alternatives,
-                character=character, route_index=route_index,
-                district_names=district_names, weekday_index=weekday_index, rng=rng,
-            )
+            selected = None
+            initial_rng_state = rng.getstate()
+            tried_hours = set()
+            for time_context in contexts:
+                weekday_index = _region_weekday_index(time_context)
+                if allowed_dates is not None:
+                    opening_facts = tuple(
+                        tuple(_region_opening_intervals(place, weekday_index))
+                        for place in route_places_by_id.values()
+                    )
+                    if opening_facts in tried_hours:
+                        continue
+                    tried_hours.add(opening_facts)
+                    rng.setstate(initial_rng_state)
+                selected = _select_region_public_constraints(
+                    target_place, [item["place"] for item in matched], alternatives,
+                    character=character, route_index=route_index,
+                    district_names=district_names, weekday_index=weekday_index, rng=rng,
+                )
+                if allowed_dates is not None:
+                    _append_model_call_log(self.output_dir / "stage3_calendar_calls.json", {
+                        "rule_id": rule_id, "target": target_place["name"],
+                        "instruction_time": time_context["instruction_time"],
+                        "status": "c0_passed" if selected is not None else "c0_failed",
+                    })
+                if selected is not None:
+                    break
             if selected is not None:
                 constraints, satisfying_alternatives = selected
                 starting_place = character_starting_places[str(character["character_id"])]
@@ -1331,6 +1376,7 @@ class RegionAwareGenerator(BaseTaskGenerator):
                         "date_time": {
                             "instruction_time": time_context["instruction_time"],
                             "timezone": time_context["timezone"],
+                            "include_calendar_date": allowed_dates is not None,
                         },
                     },
                     "activity_intent": {
@@ -1383,6 +1429,7 @@ class RegionAwareGenerator(BaseTaskGenerator):
                     "schema_version": "geoword.region_stage3_private_evidence.v5",
                     "character": {"character_id": character["character_id"], "name": character["name"]},
                     "selected_regional_rule": builder.rules_by_id[rule_id],
+                    "include_calendar_date": prompt_input["task_context"]["date_time"]["include_calendar_date"],
                     "target": {"place_id": target_place["place_id"], "name": target_place["name"],
                                "location": target_place["location"], "retrieval_matches": target["retrieval_matches"]},
                     "local_candidate_pool": {

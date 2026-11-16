@@ -1023,8 +1023,15 @@ def _service_features(details: dict[str, Any]) -> list[str]:
 def _weekly_opening_intervals(details: dict[str, Any]) -> dict[str, list[list[int]]]:
     from shared.opening_hours import effective_hours_from_details
     hours = effective_hours_from_details(details) or {}
+    periods = hours.get("periods") or []
+    if len(periods) == 1:
+        period = periods[0]
+        opened = period.get("open") or {}
+        if ("close" not in period and opened.get("day") == 0
+                and opened.get("hour", 0) == 0 and opened.get("minute", 0) == 0):
+            return {str(day): [[0, 24 * 60]] for day in range(7)}
     result: dict[str, list[list[int]]] = {}
-    for period in hours.get("periods") or []:
+    for period in periods:
         opened = period.get("open") or {}
         closed = period.get("close") or {}
         try:

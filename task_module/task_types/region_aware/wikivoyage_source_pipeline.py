@@ -250,10 +250,18 @@ Set task_source_eligible to true only when all three checks are true and at leas
 
 3. If the rule is suitable for task generation, select from the given mapping the POI type indexes that can genuinely be affected by the rule. Do not output an index outside the mapping. If the rule cannot affect a choice among places within the city, or can only be used to ask for direct recitation of knowledge, it is not suitable for task generation.
 
+4. For an atomic rule, use the rule and its cited source items to fill calendar_reference.
+   Return JSON null if a festival or holiday does not limit when the rule applies.
+   Otherwise, fill name with the festival or holiday name supported by the source.
+   Set kind to festival_day if the source specifies the festival day, or public_holiday if it specifies the official public holiday.
+   Keep name and set kind to JSON null if the festival is identified but its applicable period is unclear.
+   The script reads dates and date ranges from the frozen calendar.
+
 Output requirements:
 Return only the JSON corresponding to the assessment result and no other content.
 
-If the current rule is one atomic restriction that cannot be split further, return:
+If the current rule is one atomic restriction that cannot be split further, use the following structure.
+Replace the entire calendar_reference object with JSON null if the rule has no festival or holiday time restriction.
 {
   "atomicity": "atomic",
   "checks": {
@@ -268,6 +276,10 @@ If the current rule is one atomic restriction that cannot be split further, retu
     "Provide specific object names or complete proper names used to retrieve POIs. Every array element must come from the current rule itself; return an empty array when no qualifying retrieval phrase exists"
   ],
   "task_source_eligible": "Set to true only when all three checks are true and affected_poi_type_indexes is non-empty; otherwise set to false",
+  "calendar_reference": {
+    "name": "Provide the festival or holiday name supported by the source",
+    "kind": "Use festival_day for the festival day, public_holiday for an official public holiday, or JSON null when the applicable period is unclear"
+  },
   "reason": "Briefly explain the basis for the assessments above"
 }
 
@@ -308,6 +320,7 @@ Output:
     "halal"
   ],
   "task_source_eligible": true,
+  "calendar_reference": null,
   "reason": "The rule has a clear applicable group and dietary requirement and can affect the choice of dining place; halal food and halal are specific expressions in the current rule that can be used to retrieve relevant POIs."
 }
 
@@ -345,10 +358,18 @@ STAGE2_ASSESSMENT_SYSTEM_PROMPT_ZH = """你是城市基准中负责审核一条�
 
 3. 如果准则适合用于生成任务，从给定映射中选择确实可能受该准则影响的 POI 类型索引。不得输出映射之外的索引。如果准则不能影响城市内部地点选择，或者只能用于直接复述知识，则不能用于生成任务。
 
+4. 对于不可再拆的准则，根据准则和它引用的原始来源项填写 calendar_reference。
+   如果准则的适用时间没有受到节日或假期限定，calendar_reference 整体填写 null。
+   如果适用时间受到节日或假期限定，name 填写来源支持的节日或假期名称。
+   来源明确指节日当天时，kind 填写 festival_day。来源明确指法定假期时，填写 public_holiday。
+   节日名称明确、适用范围不明确时，保留 name，kind 填写 null。
+   具体日期和起止范围由脚本从冻结日历读取。
+
 输出要求如下:
 只返回与判断结果对应的 JSON，不要返回其他内容。
 
-如果当前准则是一条不可再拆的单一限制，返回：
+如果当前准则是一条不可再拆的单一限制，按以下结构返回。
+如无节日或假期时间限制，将下方 calendar_reference 对象整体替换为 JSON null。
 {
   "atomicity": "atomic",
   "checks": {
@@ -363,6 +384,10 @@ STAGE2_ASSESSMENT_SYSTEM_PROMPT_ZH = """你是城市基准中负责审核一条�
     "填写用于检索POI的具体对象名称或完整专有名称。数组元素必须来自当前准则本身；没有符合条件的检索词时返回空数组"
   ],
   "task_source_eligible": "仅当 checks 中三项均为 true 且 affected_poi_type_indexes 非空时填写 true，否则填写 false",
+  "calendar_reference": {
+    "name": "填写来源支持的节日或假期名称",
+    "kind": "节日当天填写 festival_day，法定假期填写 public_holiday，适用范围不明确时填写 JSON null"
+  },
   "reason": "简要说明上述判断的依据"
 }
 
@@ -403,6 +428,7 @@ available_primary_types：
     "halal"
   ],
   "task_source_eligible": true,
+  "calendar_reference": null,
   "reason": "该准则具有明确的适用对象和饮食要求，会影响餐饮地点选择；清真食品和 halal 是当前准则中能够用于检索相关 POI 的具体表达。"
 }
 
@@ -762,7 +788,7 @@ def build_stage2_assessment_request(
     if not statement:
         raise ValueError("Stage 2 requires a non-empty Stage 1 statement")
     return {
-        "system_prompt": STAGE2_ASSESSMENT_SYSTEM_PROMPT_ZH,
+        "system_prompt": STAGE2_ASSESSMENT_SYSTEM_PROMPT,
         "validation": {
             "kind": "stage2_assessment",
             "allowed_poi_type_indexes": list(range(1, len(poi_type_catalog) + 1)),
@@ -857,6 +883,7 @@ def materialize_stage2_assessments(
             }),
             "poi_retrieval_phrases": list(dict.fromkeys(retrieval_phrases)),
             "task_source_eligible": output.get("task_source_eligible"),
+            **({"calendar_reference": output["calendar_reference"]} if atomicity == "atomic" else {}),
             "human_review": default_stage2_human_review(),
         })
     return {
@@ -1509,6 +1536,7 @@ def _validate_stage2_assessment_output(output: dict[str, Any], catalog_size: int
     expected = {
         "atomicity", "checks", "affected_poi_type_indexes",
         "poi_retrieval_phrases", "task_source_eligible", "reason",
+        "calendar_reference",
     }
     if set(output) != expected:
         raise ValueError(f"An atomic Stage 2 response must contain exactly: {sorted(expected)}")
@@ -1534,6 +1562,18 @@ def _validate_stage2_assessment_output(output: dict[str, Any], catalog_size: int
         raise ValueError("Stage 2 eligibility must agree with its checks and type-index list")
     if not eligible and indexes:
         raise ValueError("An ineligible Stage 2 response must return no POI type indexes")
+    validate_calendar_reference(output["calendar_reference"])
+
+
+def validate_calendar_reference(reference: Any) -> None:
+    if reference is not None and (
+        not isinstance(reference, dict)
+        or reference.keys() != {"name", "kind"}
+        or not isinstance(reference["name"], str)
+        or not reference["name"].strip()
+        or reference["kind"] not in (None, "festival_day", "public_holiday")
+    ):
+        raise ValueError("Invalid Stage 2 calendar_reference")
 
 
 def _materialize_rule_candidate(

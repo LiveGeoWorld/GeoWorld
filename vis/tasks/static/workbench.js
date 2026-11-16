@@ -14,9 +14,13 @@
     const start = document.getElementById('gen-start');
     const type = document.getElementById('task-type-filter')?.value;
     if (start) {
-      const pending = !['place_grounding', 'place_discovery', 'route_planning', 'multi_entity', 'safety_planning', 'region_aware', 'itinerary'].includes(type);
+      const pending = !['place_grounding', 'place_discovery', 'route_planning', 'multi_entity', 'safety_planning', 'region_aware', 'itinerary', 'dynamic_replanning'].includes(type);
       if (pending) { start.disabled=true; start.dataset.migrationBlocked='1'; }
-      else if (start.dataset.migrationBlocked) { start.disabled=false; delete start.dataset.migrationBlocked; }
+      else if (start.dataset.migrationBlocked) {
+        delete start.dataset.migrationBlocked;
+        if (type === 'dynamic_replanning') dynamicSyncGate();
+        else start.disabled=false;
+      }
       start.title = pending ? (window.GeoUI?.language === 'zh-CN' ? '待迁移接入' : 'Pending migration and integration.') : '';
     }
 

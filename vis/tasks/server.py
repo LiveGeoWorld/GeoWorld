@@ -186,6 +186,11 @@ def send_file(handler, path: Path):
     handler.wfile.write(body)
 
 
+def _is_bundled_dynamic_example(root: Path, folder: str) -> bool:
+    return (root == ROOT / "examples" / "workbench" / "benchmarks"
+            and local_path(root, folder).is_relative_to(root.resolve() / "dynamic_replanning"))
+
+
 def handle_api(handler, method: str, endpoint: str, params: dict):
     root = ROOT / "outputs" / "benchmarks"
     if not any(root.glob("*/*/*/*/tasks/*/task.json")):
@@ -202,10 +207,27 @@ def handle_api(handler, method: str, endpoint: str, params: dict):
             app_root=ROOT / 'examples' / 'app_runtime' / 'benchmarks'
         AppHTTP(handler, app_root).handle(endpoint, {k: [v] for k, v in params.items()})
         return
+    if method == "GET" and endpoint == "/api/dynamic/overview":
+        from vis.tasks.app_http import AppHTTP
+        from vis.tasks.dynamic_sources import task_overview
+        generated_root = ROOT / "outputs" / "benchmarks"
+        world = getattr(handler, "active_world_id", "") or ""
+        city = params.get("city", "")
+        batch = params.get("batch") or "latest"
+        selected = {"world": world, "city": city, "batch": batch, "task_type": "dynamic_replanning"}
+        cities = AppHTTP(handler, generated_root)._current_world_cities()
+        overview = task_overview(generated_root, manifest(generated_root, selected),
+                                 [row for row in cities if not city or row["city_id"] == city])
+        demo_root = ROOT / "examples" / "workbench" / "benchmarks"
+        demo_examples = []
+        if world == "world_demo" and root == demo_root and not city and batch == "latest":
+            demo_examples = manifest(demo_root, {"task_type": "dynamic_replanning"})["tasks"]
+        send(handler, {**overview, "world_id": world, "batch": batch, "demo_examples": demo_examples})
+        return
     if endpoint in {'/api/generate','/api/generate/status','/api/generate/cancel',
                     '/api/route-planning/resources','/api/route-planning/cost-preflight',
                     '/api/multi-entity/route-resources','/api/multi-entity/cost-preflight',
-                    '/api/safety/route-resources','/api/safety/cost-preflight'} or endpoint.startswith(('/api/region/', '/api/itinerary/')):
+                    '/api/safety/route-resources','/api/safety/cost-preflight'} or endpoint.startswith(('/api/region/', '/api/itinerary/', '/api/dynamic/')):
         from vis.tasks.generation_http import GenerationHTTP
         GenerationHTTP(handler,ROOT/'outputs/benchmarks',params).handle(method,endpoint)
         return
@@ -214,6 +236,9 @@ def handle_api(handler, method: str, endpoint: str, params: dict):
                        "feature": contract["feature"]}, 501)
         return
     if contract['feature'] in {'map','review'}:
+        if method == "POST" and _is_bundled_dynamic_example(root, params.get("folder", "")):
+            send(handler, {"error": "Bundled dynamic examples are read-only."}, 403)
+            return
         from vis.tasks.workbench_http import WorkbenchHTTP
         WorkbenchHTTP(handler,root,params).handle(method,endpoint)
         return
@@ -230,7 +255,7 @@ def handle_api(handler, method: str, endpoint: str, params: dict):
         return
     if endpoint == "/api/config":
         send(handler, {"google_maps_api_key": "", "preferred_basemap": "osm", "model_options": {"generation": __import__("vis.tasks.evaluation_http", fromlist=["_model_options"])._model_options()["generation"], "testing": __import__("vis.tasks.evaluation_http", fromlist=["_model_options"])._model_options()["testing"]},
-                       "generation_task_types": ["place_grounding", "place_discovery", "route_planning", "multi_entity", "safety_planning", "region_aware", "itinerary"], "generation_feasibility": {"mixed_task_types": []}, "workbench_worlds": available_worlds,
+                       "generation_task_types": ["place_grounding", "place_discovery", "route_planning", "multi_entity", "safety_planning", "region_aware", "itinerary", "dynamic_replanning"], "generation_feasibility": {"mixed_task_types": []}, "workbench_worlds": available_worlds,
                        "active_task_world": params["world"],
                        "connected_features": ["browse", "app", "evaluation", "map", "review"]})
     elif endpoint == "/api/manifest":
@@ -250,7 +275,11 @@ def handle_api(handler, method: str, endpoint: str, params: dict):
                 for index, (created, path) in enumerate(batches(root, params))]
         send(handler, {"batches": rows, "current": rows[0]["name"] if rows else ""})
     elif endpoint == "/api/task":
-        send(handler, task_detail(root, params.get("folder", "")))
+        folder = params.get("folder", "")
+        detail = task_detail(root, folder)
+        if _is_bundled_dynamic_example(root, folder):
+            detail["demo_example"] = True
+        send(handler, detail)
     elif endpoint == "/api/task/files":
         folder = task_folder(root, params.get("folder", ""))
         send(handler, {p.stem: read(p) for p in folder.glob("*.json")})

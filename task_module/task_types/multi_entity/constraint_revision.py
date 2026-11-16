@@ -1,5 +1,6 @@
 """Author-side C/prose revision with append feedback and candidate-local proof."""
 from copy import deepcopy
+from datetime import date
 import json
 import math
 import re
@@ -10,6 +11,12 @@ from .choice_verification import verify_candidate_choice
 from .natural_prompt import validate_natural_user_prompt
 from .constraint_protocol import validate_constraints
 from .time_options import schedule_options
+
+WEEKDAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+
+
+def activity_weekday(activity_date):
+    return WEEKDAYS[date.fromisoformat(activity_date).weekday()]
 
 SYSTEM = """You are a multi-entity task constructor. Using the supplied frozen place and route
 facts, revise the task's structured key constraints C around the fixed target place and write
@@ -29,7 +36,7 @@ Write user_prompt in English even when the original request is Chinese; preserve
 participant names and departure-area values in the structured fields.
 State available_from as when the person can first leave their own starting point.
 State must_leave_by as when they must leave the shared venue.
-When an activity_date is supplied, include that exact date in the request.
+When activity_weekday is supplied, state that weekday naturally in the request. Do not include a calendar date.
 Candidate opening intervals are local minutes since midnight on that date.
 The full shared activity must fit within one opening interval.
 When a departure-area value is the person's own name, refer to their own
@@ -130,8 +137,15 @@ def validate_revision(result, original, venues, routes, target, *, allow_legacy_
     prompt = result.get('user_prompt')
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError('user_prompt is missing or empty')
-    if activity_date and activity_date not in prompt:
-        raise ValueError(f'Include the bound local activity date {activity_date} in the request')
+    if activity_date:
+        weekday = activity_weekday(activity_date)
+        if not re.search(rf'\b{weekday}\b', prompt, re.IGNORECASE):
+            raise ValueError(f'Include the activity weekday {weekday} in the request')
+        if re.search(r'\b(?:19|20)\d{2}\b|\b\d{1,2}[/-]\d{1,2}\b|'
+                     r'\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}\b|'
+                     r'\b\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\b',
+                     prompt, re.IGNORECASE):
+            raise ValueError('State the activity weekday without a calendar date')
     errors = validate_natural_user_prompt(prompt, [])
     if errors:
         raise ValueError('; '.join(errors))
@@ -156,7 +170,7 @@ def revise_constraints(client, original, venues, routes, target, *, original_pro
                'original_is_unique': baseline['valid'],
                'initial_verification': [r for r in baseline['candidate_results'] if r['place_id'] in relevant_ids]}
     if activity_date:
-        context['activity_date'] = activity_date
+        context['activity_weekday'] = activity_weekday(activity_date)
         for item, venue in zip(context['candidate_facts'], relevant):
             item['opening_intervals_local_minutes'] = venue.get('activity_opening_intervals')
     messages = [{'role': 'system', 'content': SYSTEM},

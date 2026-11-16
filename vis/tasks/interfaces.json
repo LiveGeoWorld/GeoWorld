@@ -22,6 +22,13 @@
   },
   {
     "method": "GET",
+    "path": "/api/app-content/checkpoints",
+    "feature": "app",
+    "status": "connected",
+    "status_label": "Connected"
+  },
+  {
+    "method": "GET",
     "path": "/api/app-content/preview",
     "feature": "app",
     "status": "connected",
@@ -80,36 +87,29 @@
     "method": "POST",
     "path": "/api/dynamic/confirm",
     "feature": "generation",
-    "status": "not_connected",
-    "status_label": "Pending migration and integration"
+    "status": "connected",
+    "status_label": "Connected"
   },
   {
     "method": "GET",
     "path": "/api/dynamic/cost-actual",
     "feature": "generation",
-    "status": "not_connected",
-    "status_label": "Pending migration and integration"
+    "status": "connected",
+    "status_label": "Connected"
   },
   {
     "method": "GET",
     "path": "/api/dynamic/overview",
     "feature": "generation",
-    "status": "not_connected",
-    "status_label": "Pending migration and integration"
+    "status": "connected",
+    "status_label": "Connected"
   },
   {
     "method": "GET",
     "path": "/api/dynamic/sources",
     "feature": "generation",
-    "status": "not_connected",
-    "status_label": "Pending migration and integration"
-  },
-  {
-    "method": "POST",
-    "path": "/api/evidence/update",
-    "feature": "generation",
-    "status": "not_connected",
-    "status_label": "Pending migration and integration"
+    "status": "connected",
+    "status_label": "Connected"
   },
   {
     "method": "POST",
@@ -145,41 +145,6 @@
     "feature": "generation",
     "status": "connected",
     "status_label": "Connected"
-  },
-  {
-    "method": "GET",
-    "path": "/api/kb",
-    "feature": "generation",
-    "status": "not_connected",
-    "status_label": "Pending migration and integration"
-  },
-  {
-    "method": "POST",
-    "path": "/api/kb/approve",
-    "feature": "generation",
-    "status": "not_connected",
-    "status_label": "Pending migration and integration"
-  },
-  {
-    "method": "GET",
-    "path": "/api/kb/cities",
-    "feature": "generation",
-    "status": "not_connected",
-    "status_label": "Pending migration and integration"
-  },
-  {
-    "method": "POST",
-    "path": "/api/kb/reject",
-    "feature": "generation",
-    "status": "not_connected",
-    "status_label": "Pending migration and integration"
-  },
-  {
-    "method": "POST",
-    "path": "/api/kb/update",
-    "feature": "generation",
-    "status": "not_connected",
-    "status_label": "Pending migration and integration"
   },
   {
     "method": "GET",
@@ -414,5 +379,23 @@
     "feature": "map",
     "status": "connected",
     "status_label": "Connected"
+  },
+  {
+    "method": "POST",
+    "path": "/api/dynamic/cost-preview",
+    "feature": "generation",
+    "status": "connected"
+  },
+  {
+    "method": "POST",
+    "path": "/api/dynamic/cost-confirm",
+    "feature": "generation",
+    "status": "connected"
+  },
+  {
+    "method": "POST",
+    "path": "/api/dynamic/cost-status",
+    "feature": "generation",
+    "status": "connected"
   }
 ]

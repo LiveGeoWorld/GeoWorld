@@ -150,6 +150,13 @@ class AppHTTP:
         elif path == '/api/app-content/catalog':
             from vis.tasks.app_content import catalog
             self._json(catalog(self.benchmarks_root))
+        elif path == '/api/app-content/checkpoints':
+            from vis.tasks.app_content import checkpoints
+            try:
+                self._json(checkpoints(self.benchmarks_root, params.get('folder', [''])[0],
+                                       params.get('event_mode', ['shared_world'])[0]))
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                self._error(str(exc), 400)
         elif path == '/api/app-content/preview':
             from vis.tasks.app_content import preview
             try:

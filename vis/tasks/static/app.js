@@ -893,7 +893,6 @@ function renderTestModelOptions() {
 
 async function showGenCmd() {
   const tt = document.getElementById('task-type-filter').value;
-  const count = document.getElementById('gen-count').value || 5;
   const mode = document.querySelector('input[name="gen-mode"]:checked').value;
   const stageModel = document.getElementById('gen-model')?.value || DEFAULT_GENERATION_MODEL_KEY;
   const supportsMixed = supportsMixedFeasibility(tt);
@@ -902,6 +901,7 @@ async function showGenCmd() {
     ? Number(document.getElementById('gen-infeasible-percent')?.value) : 0;
   const panel = document.getElementById('gen-cmd');
   if (tt === 'dynamic_replanning' && !await checkDynamicSources()) return;
+  const count = document.getElementById('gen-count').value || 5;
   const batch = document.getElementById('batch-filter')?.value || currentBatch || '';
   if (!tt) { panel.textContent = '请先选择任务类型'; return; }
   const city = (document.getElementById('city-filter')?.value) || currentCity || '';
@@ -2038,98 +2038,6 @@ let raMarkers = {};
 
 function raClearMap() { for (const k in raMarkers) taskMap && taskMap.removeLayer(raMarkers[k]); raMarkers = {}; }
 
-function renderRegionEditor(tk, data) {
-  const sb = data.task_sandbox || {};
-  regionEditData = data;
-  const gen = sb._gen_summary || {};
-  const ch = sb.character || {};
-  const cds = sb.cultural_decisions || [];
-  const cs = sb.constraints || [];
-  const wp = sb.wrong_plans || [];
-  const cids = sb.constraint_ids || [];
-  const plan = sb.expected_plan || {};
-  const poiDetails = sb._poi_details || [];
-
-  const cMap = {};
-  cs.forEach(c => { cMap[c.id] = (c.rule||'').slice(0,50); });
-
-  // Map
-  setTimeout(() => {
-    raClearMap();
-    if (!taskMap || !poiDetails.length) return;
-    const bounds = [];
-    for (const p of poiDetails) {
-      if (!p.lat) continue;
-      const icon = L.divIcon({className:'',html:`<div style="width:10px;height:10px;background:#79c0ff;border:2px solid #fff;border-radius:50%"></div>`,iconSize:[10,10],iconAnchor:[5,5]});
-      const m = L.marker([p.lat,p.lng],{icon}).addTo(taskMap).bindPopup(`<b>${esc(p.name)}</b><br>${p.category||''} | ${p.district||''}`);
-      raMarkers[p.place_id] = m; bounds.push([p.lat, p.lng]);
-    }
-    if (bounds.length) taskMap.fitBounds(bounds, {padding:[40,40]});
-    setTimeout(() => taskMap.invalidateSize(), 200);
-  }, 500);
-
-  let h = '<div id="task-map" style="width:100%;height:350px;border-radius:4px;background:#111;margin-bottom:8px;"></div>';
-  h += '<div class="section"><div class="section-title" data-ui-text>🌍 地域感知审核</div>';
-  // Meta
-  h += '<div class="editor-grid" style="margin-bottom:8px">';
-  h += `<div class="kv"><span>Task ID</span><b>${esc(tk.task_id||'-')}</b></div>`;
-  h += `<div class="kv"><span data-ui-text>城市</span><b>${esc(gen.city||'?')}</b></div>`;
-  h += `<div class="kv"><span data-ui-text>场景</span><b>${esc(gen.scene||'?')}</b></div>`;
-  h += `<div class="kv"><span data-ui-text>约束数</span><b>${cids.length}</b></div>`;
-  h += '</div>';
-
-  // Cultural decisions table
-  if (cds.length) {
-    h += '<div style="margin-bottom:8px"><b data-ui-text>📋 文化决策</b><div style="max-height:200px;overflow-y:auto;font-size:10px;background:#1e1e2e;border-radius:3px;padding:4px">';
-    h += '<table style="width:100%"><tr style="color:#a6adc8"><th data-ui-text>约束</th><th data-ui-text>事件</th><th data-ui-text>决策</th><th data-ui-text>推理</th></tr>';
-    for (const d of cds) {
-      h += `<tr onclick="raFocusPoi('${escAttr(d.place_id||'')}')" style="cursor:pointer" title="点击定位地图"><td>${esc(d.constraint_id||'').slice(-8)}</td><td>${esc(d.event_type||'')}</td><td>${esc(d.decision||'')}</td><td style="color:#a6adc8">${esc((d.reasoning||'').slice(0,60))}</td></tr>`;
-    }
-    h += '</table></div></div>';
-  }
-
-  // Wrong plans
-  if (wp.length) {
-    h += '<div style="margin-bottom:8px"><b style="color:#e74c3c" data-ui-text>✗ 错误方案</b>';
-    for (const w of wp) {
-      h += `<div style="font-size:11px;padding:3px 6px;margin:2px 0;background:#1e1e2e;border-radius:3px;border-left:3px solid #e74c3c"><span style="color:#f85149">✗</span> ${esc(w.description||'')} <span style="color:#a6adc8">违反: ${esc(w.violates||'')} (${cMap[w.violates]||''})</span></div>`;
-    }
-    h += '</div>';
-  }
-
-  // Constraints
-  if (cs.length) {
-    h += '<div style="margin-bottom:8px"><b data-ui-text>📐 约束参考</b><div style="max-height:200px;overflow-y:auto;font-size:10px">';
-    for (const c of cs) {
-      h += `<div style="padding:2px 4px;margin:1px 0;background:#1e1e2e;border-radius:2px"><code style="color:#79c0ff">${esc(c.id||'').slice(-12)}</code> ${esc(c.rule||'')} <span style="color:#a6adc8">${esc(c.type||'')} ${esc(c.severity||'')} ${esc(c.review||'')}</span></div>`;
-    }
-    h += '</div></div>';
-  }
-
-  // Constraint IDs
-  if (cids.length) {
-    h += '<div style="margin-bottom:8px"><b data-ui-text>🔑 约束 ID</b><div style="display:flex;flex-wrap:wrap;gap:3px;margin-top:2px">';
-    for (const cid of cids) h += `<code style="background:#1e1e2e;padding:2px 6px;border-radius:3px;font-size:10px">${esc(cid)}</code>`;
-    h += '</div></div>';
-  }
-
-  // KB Manager
-  h += '<div style="margin-bottom:8px"><b data-ui-text>📚 KB 管理器</b> <button class="save-btn" style="font-size:10px;padding:2px 8px" onclick="raLoadKB()" data-ui-text>🔄 加载KB</button><span id="ra-kb-status" class="inline-status"></span>';
-  h += '<div id="ra-kb-cities" style="margin:4px 0"></div>';
-  h += '<div id="ra-kb-list" style="max-height:300px;overflow-y:auto;font-size:10px;margin-top:4px"></div>';
-  h += '</div>';
-
-  // GT Editor
-  h += '<div style="background:#1e1e2e;border-radius:4px;padding:8px"><b style="font-size:12px" data-ui-text>GT 编辑器</b>';
-  h += `<div style="margin:4px 0"><label data-ui-text>可行性</label><select id="ra-feasible" style="margin-left:8px;background:#111;color:#cdd6f4;border:1px solid #444;padding:2px;border-radius:3px"><option value="true" ${sb.expected_feasible!==false?'selected':''} data-ui-text>可行</option><option value="false" ${sb.expected_feasible===false?'selected':''} data-ui-text>不可行</option></select></div>`;
-  h += `<div style="margin:4px 0"><label>user_prompt</label><textarea id="ra-prompt" rows="3" style="width:100%;margin-top:2px;background:#111;color:#cdd6f4;border:1px solid #444;padding:4px;border-radius:3px;font-size:11px">${esc(tk.user_prompt||'')}</textarea></div>`;
-  h += `<button class="save-btn" onclick="raSaveGT()" data-ui-text>💾 保存 GT</button><span id="ra-save-msg" style="font-size:11px;margin-left:8px"></span>`;
-  h += '</div></div>';
-  return h;
-}
-
-function raFocusPoi(pid) { const m = raMarkers[pid]; if (m) { taskMap.setView(m.getLatLng(),14); m.openPopup(); } }
-
 async function raSaveGT() {
   if (!currentFolder) return;
   const feasible = document.getElementById('ra-feasible')?.value === 'true';
@@ -2145,30 +2053,13 @@ async function raSaveGT() {
   } catch(e) { const m=document.getElementById('ra-save-msg');if(m){m.textContent='❌'+e.message;m.style.color='#e74c3c';} }
 }
 
-async function raLoadKB() {
-  try {
-    const r = await fetch('/api/kb/cities');
-    const d = await r.json();
-    const cities = d.cities || [];
-    const el = document.getElementById('ra-kb-cities');
-    let h = '';
-    for (const c of cities) {
-      h += `<button onclick="raLoadKBDetail('${escAttr(c.city)}')" style="margin:2px;padding:2px 8px;background:#111;color:#cdd6f4;border:1px solid #444;border-radius:3px;cursor:pointer;font-size:10px">${esc(c.city)} (${c.approved}/${c.total})</button>`;
-    }
-    el.innerHTML = h || '无KB城市数据';
-  } catch(e) { console.error(e); }
-}
-
-// Region review is an audit surface, not a raw private-bundle browser.
-// Keep private identifiers available on disk for traceability, but do not
-// render them as the primary information an auditor must interpret.
 function raReadablePlan(plan) {
   const event = ((plan || {}).events || [])[0] || {};
   const actions = ((plan || {}).cultural_actions || []).map(v => String(v).replaceAll('_', ' '));
   return [event.place_name, event.start, actions.join(', ')].filter(Boolean).join(' · ') || '无额外要求';
 }
 
-renderRegionEditor = function(tk, data) {
+function renderRegionEditor(tk, data) {
   const sb = data.task_sandbox || {};
   regionEditData = data;
   const gen = sb._gen_summary || {};
@@ -2254,60 +2145,6 @@ renderRegionEditor = function(tk, data) {
   h += `<div style="margin:4px 0"><label data-ui-text>题面</label><textarea id="ra-prompt" rows="4" style="width:100%;margin-top:2px;background:#111;color:#cdd6f4;border:1px solid #444;padding:4px;border-radius:3px;font-size:11px">${esc(tk.user_prompt || '')}</textarea></div>`;
   h += '<button class="save-btn" onclick="raSaveGT()" data-ui-text>保存审核修改</button><span id="ra-save-msg" style="font-size:11px;margin-left:8px"></span></div></div>';
   return h;
-};
-
-async function raLoadKBDetail(city) {
-  try {
-    const r = await fetch(`/api/kb?city=${encodeURIComponent(city)}`);
-    const d = await r.json();
-    const cs = d.constraints || [];
-    const el = document.getElementById('ra-kb-list');
-    let h = `<div style="font-size:10px;color:#a6adc8;margin-bottom:4px">${esc(city)} — ${cs.length} 约束</div>`;
-    for (const c of cs) {
-      const bg = c.review==='approved'?'#1a4a2e':c.review==='rejected'?'#4a1a1e':'#1e1e2e';
-      h += `<div style="padding:4px;margin:2px 0;background:${bg};border-radius:3px;font-size:10px">
-        <input value="${escAttr(c.rule||'')}" onchange="raEditKBRule('${escAttr(city)}','${escAttr(c.id)}',this.value)" style="width:100%;background:transparent;border:none;color:#cdd6f4;font-size:10px;padding:2px" />
-        <div style="display:flex;gap:4px;margin-top:2px">
-          <span style="color:#a6adc8">${esc(c.type||'')} ${esc(c.severity||'')}</span>
-          <button onclick="raApproveKB('${escAttr(city)}','${escAttr(c.id)}')" style="font-size:9px;padding:1px 6px;background:${c.review==='approved'?'#4ecca3':'#333'};color:#fff;border:none;border-radius:2px;cursor:pointer">✓</button>
-          <button onclick="raRejectKB('${escAttr(city)}','${escAttr(c.id)}')" style="font-size:9px;padding:1px 6px;background:${c.review==='rejected'?'#e74c3c':'#333'};color:#fff;border:none;border-radius:2px;cursor:pointer">✗</button>
-        </div>
-      </div>`;
-    }
-    el.innerHTML = h;
-  } catch(e) { console.error(e); }
-}
-
-function raEditKBRule(city, cid, val) {
-  return updateRegionKB('/api/kb/update', {city, constraint_id:cid, rule:val});
-}
-
-function raApproveKB(city, cid) {
-  return updateRegionKB('/api/kb/approve', {city, constraint_id:cid});
-}
-
-function raRejectKB(city, cid) {
-  return updateRegionKB('/api/kb/reject', {city, constraint_id:cid});
-}
-
-async function updateRegionKB(path, payload) {
-  const status = document.getElementById('ra-kb-status');
-  if (status) status.textContent = '正在同步关联任务...';
-  try {
-    const response = await fetch(path, {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
-    });
-    const data = await response.json();
-    if (!response.ok || data.error) throw new Error(data.error || `HTTP ${response.status}`);
-    const sync = data.synchronization || {};
-    const changed = (sync.refreshed || []).length + (sync.invalidated || []).length;
-    if (status) status.textContent = changed ? `已同步 ${changed} 个关联任务，均需重新审核。` : '知识库已保存；没有受影响任务。';
-    await refreshManifest();
-    return data;
-  } catch (error) {
-    if (status) status.textContent = `同步失败: ${error.message || error}`;
-    return null;
-  }
 }
 
 function generationIsActive(job = generationJob) {

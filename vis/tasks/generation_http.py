@@ -153,11 +153,7 @@ def _generation_snapshot(job: dict) -> dict:
 
 def _persist_generation_job(job: dict) -> None:
     """Atomically persist status so a browser refresh can recover the job."""
-    path = Path(job['_state_path'])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix('.tmp')
-    tmp_path.write_text(json.dumps(_generation_snapshot(job), ensure_ascii=False, indent=2), encoding='utf-8')
-    tmp_path.replace(path)
+    write_json(Path(job['_state_path']), _generation_snapshot(job))
 
 def _update_generation_job(job: dict, **updates) -> None:
     with _GENERATION_JOB_LOCK:
@@ -1120,7 +1116,9 @@ class GenerationHTTP(WorkbenchHTTP):
         send(self.handler, payload, status)
 
     def handle(self, method, path):
-        if path == '/api/generate/status':
+        if path.startswith('/api/dynamic/'):
+            self._dynamic_endpoint(path)
+        elif path == '/api/generate/status':
             job_id = self.params.get('job_id', '')
             if job_id and (not re.fullmatch('[A-Za-z0-9_-]+', job_id)):
                 self._error('Invalid job identifier.', 400)
@@ -1173,6 +1171,65 @@ class GenerationHTTP(WorkbenchHTTP):
             self._cancel_region_build()
         elif path == '/api/generate/cancel':
             self._cancel_generate()
+
+    def _dynamic_endpoint(self, path: str) -> None:
+        from vis.tasks.dynamic_sources import source_inventory
+        city = self.params.get('city', '')
+        world = self._current_browsing_world_id()
+        cities = self._current_world_cities()
+        if path == '/api/dynamic/sources':
+            self._json(source_inventory(self.benchmarks_root, world, cities, city,
+                self.params.get('admission', 'all_validated_static'),
+                self.params.get('mode', 'new'), self.params.get('batch', '')))
+        elif path == '/api/dynamic/cost-actual':
+            entry = next((row for row in cities if row['city_id'] == city), None)
+            if entry is None:
+                self._error('请选择当前世界中的具体城市。', 400)
+                return
+            route_path = resolve_world_route_cache(world, city, int(entry['active_version']))
+            if not route_path:
+                self._error('当前城市版本没有可读取的路线成本资产。', 409)
+                return
+            self._json({'route_cost_actual': _route_cost_actual(route_path.parent / 'route_cost_events.jsonl')})
+        elif path in {'/api/dynamic/cost-preview', '/api/dynamic/cost-confirm', '/api/dynamic/cost-status'}:
+            from vis.tasks.dynamic_sources import CONFIRMATIONS, source_inventory, validate_confirmation
+            from vis.tasks.dynamic_cost import preview, validate
+            payload = self._read_json_body()
+            if payload is None:
+                return
+            try:
+                config = CONFIRMATIONS.get(str(payload.get('dynamic_confirmation')))
+                if not config:
+                    raise ValueError('请先确认派生配置')
+                cost_loaders = {}
+                inventory = source_inventory(self.benchmarks_root, self._current_browsing_world_id(),
+                    self._current_world_cities(), config['city'], config['admission'],
+                    config['output_mode'], config['output_batch'], loader_sink=cost_loaders)
+                validate_confirmation(inventory, config['token'], config['count'])
+                if path.endswith('cost-preview'):
+                    self._json(preview(self, config, loader=cost_loaders.get(config['city'])))
+                elif path.endswith('cost-status') and not payload.get('preflight_id'):
+                    self._json({'ok': True, 'confirmed': False})
+                else:
+                    row = validate(self, config, payload.get('preflight_id'),
+                        confirm=path.endswith('cost-confirm'), inspect_only=path.endswith('cost-status'))
+                    self._json({'ok': True, 'preflight_id': row['preflight_id'], 'confirmed': row['confirmed']})
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self._error(str(exc), 409)
+        elif path == '/api/dynamic/confirm':
+            from vis.tasks.dynamic_sources import source_inventory, confirm_configuration
+            payload = self._read_json_body()
+            if payload is None:
+                return
+            try:
+                inventory = source_inventory(self.benchmarks_root, self._current_browsing_world_id(),
+                    self._current_world_cities(), payload.get('city',''), payload.get('admission','all_validated_static'),
+                    payload.get('mode','new'), payload.get('batch',''))
+                if payload.get('fingerprint') != inventory['fingerprint']:
+                    raise ValueError('静态来源已变化，请刷新配置后重新确认。')
+                self._json(confirm_configuration(inventory, payload.get('targets')))
+            except ValueError as exc:
+                self._error(str(exc), 400)
 
     def _route_planning_resources(self, city: str) -> None:
         world_id = self._current_browsing_world_id()
@@ -2408,7 +2465,7 @@ class GenerationHTTP(WorkbenchHTTP):
         if payload is None:
             return
         task_type = payload.get('task_type', '')
-        if task_type not in {'place_grounding', 'place_discovery', 'route_planning', 'multi_entity', 'safety_planning', 'region_aware', 'itinerary'}:
+        if task_type not in {'place_grounding', 'place_discovery', 'route_planning', 'multi_entity', 'safety_planning', 'region_aware', 'itinerary', 'dynamic_replanning'}:
             self._error('Pending migration and integration for this task type.', 501)
             return
         count = int(payload.get('count', 5))
@@ -2439,6 +2496,30 @@ class GenerationHTTP(WorkbenchHTTP):
         if city not in registered_cities:
             self._error('所选城市不属于当前世界，或该城市当前不可用于生成任务。', 400)
             return
+        if task_type == 'dynamic_replanning':
+            from vis.tasks.dynamic_sources import source_inventory
+            try:
+                dynamic_inventory = source_inventory(self.benchmarks_root, world_id,
+                    self._current_world_cities(), city, dynamic_admission, mode, requested_batch)
+            except ValueError as exc:
+                self._error(str(exc), 400)
+                return
+            if not dynamic_inventory['total']:
+                self._error('当前范围没有可选静态来源；不会回退到未审核任务或历史批次。', 400)
+                return
+            from vis.tasks.dynamic_sources import validate_confirmation
+            try:
+                dynamic_config = validate_confirmation(dynamic_inventory, payload.get('dynamic_confirmation'), count)
+                from vis.tasks.dynamic_cost import validate as validate_dynamic_cost
+                dynamic_preflight = validate_dynamic_cost(self, dynamic_config, payload.get('dynamic_cost_preflight_id'))
+            except ValueError as exc:
+                self._error(str(exc), 409)
+                return
+
+            city_entry = next(c for c in self._current_world_cities() if c['city_id'] == city)
+            current_route_path = resolve_world_route_cache(world_id, city, int(city_entry['active_version']))
+            route_cost_events_path = current_route_path.parent / 'route_cost_events.jsonl' if current_route_path else None
+
         allowed_models = {item['endpoint_key'] for item in _model_options()['generation']}
         if stage_model not in allowed_models:
             self._error('Unsupported generation model selection', 400)
@@ -2646,6 +2727,15 @@ class GenerationHTTP(WorkbenchHTTP):
             cmd.extend(['--itinerary-preflight-seed', str(preflight['batch_seed'])])
         elif task_type == 'region_aware':
             cmd.extend(['--region-preflight-seed', str(preflight['batch_seed'])])
+        elif task_type == 'dynamic_replanning':
+            cmd.extend(['--dynamic-pretask-admission', dynamic_admission,
+                        '--dynamic-derivation-plan', json.dumps(dynamic_config['targets']),
+                        '--dynamic-preflight-seed', str(dynamic_preflight['batch_seed'])])
+            job['dynamic_pretask_admission'] = dynamic_admission
+            job['dynamic_source_inventory'] = dynamic_inventory
+            job['dynamic_configuration'] = {k: v for k, v in dynamic_config.items() if k not in {'token', 'created'}}
+            job['dynamic_cost_preview'] = {k: dynamic_preflight[k] for k in
+                ('cost_preview', 'batch_seed', 'next_task_index', 'resource_state_hash', 'elapsed_seconds')}
         if mode == 'new':
             cmd.append('--new-batch')
         with _GENERATION_JOB_LOCK:

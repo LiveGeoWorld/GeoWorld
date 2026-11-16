@@ -13,7 +13,7 @@ import json
 import logging
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +35,7 @@ from task_module.task_types.route_planning.route_cache import RouteCache
 
 from task_module.task_types.multi_entity.sampler import MultiEntitySampler
 from task_module.task_types.multi_entity.choice_verification import verify_candidate_choice
-from task_module.task_types.multi_entity.constraint_revision import configured_client, revise_constraints
+from task_module.task_types.multi_entity.constraint_revision import activity_weekday, configured_client, revise_constraints
 from task_module.task_types.multi_entity.natural_prompt import (
     build_natural_user_input,
     build_public_fact_projection,
@@ -299,7 +299,7 @@ class MultiEntityGenerator(BaseTaskGenerator):
                         raise ValueError('Revised C disagrees with the production GT solver')
                     llm_input = json.dumps(revision_log['context'], ensure_ascii=False, indent=2)
             else:
-                llm_result = {"user_prompt": f"{activity_date.isoformat()}：{_template_user_prompt(participants)}"}
+                llm_result = {"user_prompt": f"{activity_weekday(activity_date.isoformat())}：{_template_user_prompt(participants)}"}
                 token_usage = {"prompt": 0, "completion": 0, "total": 0, "duration_s": 0}
             if not llm_result:
                 batch_skip += 1
@@ -325,6 +325,12 @@ class MultiEntityGenerator(BaseTaskGenerator):
                 })
                 logger.info(f"[{task_id_short}] SKIP public prompt faithfulness gate")
                 continue
+
+            earliest_departure = min(time.fromisoformat(person["available_from"]) for person in participants)
+            bound_instruction = datetime.combine(activity_date, earliest_departure, instruction_time.tzinfo)
+            shift = bound_instruction - instruction_time
+            for key in ("instruction_time", "episode_start", "episode_end"):
+                time_context[key] = (datetime.fromisoformat(time_context[key]) + shift).isoformat()
 
             batch_success += 1
             bt = token_usage

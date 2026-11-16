@@ -43,7 +43,7 @@ def write_json(path: Path | str, payload: Any) -> None:
     # the same temporary file concurrently, corrupting otherwise atomic JSON.
     with _write_lock(path):
         descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{path.name}.{os.getpid()}.", suffix=".tmp", dir=path.parent,
+            prefix=".json_", suffix=".tmp", dir=path.parent,
         )
         temporary_path = Path(temporary_name)
         try:

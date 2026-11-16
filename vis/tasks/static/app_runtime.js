@@ -18,7 +18,7 @@ function acAutoContext(){
 async function acChooseEpisode(folder){
  const request=++acContextRequest;acEpisode=folder;acNode=0;acNodes=[];amReset();acContextBusy=!!folder;acRender();
  if(!folder)return;
- try{const data=await dynamicJSON(`/api/app-content/preview?folder=${encodeURIComponent(folder)}&node=0&event_mode=${acEventMode}`);if(request!==acContextRequest)return;acNodes=data.nodes||[];}
+ try{const data=await dynamicJSON(`/api/app-content/checkpoints?folder=${encodeURIComponent(folder)}&event_mode=${acEventMode}`);if(request!==acContextRequest)return;acNodes=data.nodes||[];}
  catch(e){if(request===acContextRequest){acNodes=[];axState().error=e.message;}}
  finally{if(request===acContextRequest){acContextBusy=false;acRender();}}
 }

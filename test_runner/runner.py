@@ -132,6 +132,7 @@ def run_task(task_dir: str | Path, route_cache_path: str='', model_key: str='cli
     episode = load_episode(task_dir, route_cache_path=route_cache_path, world_path=world_path, dynamic_event_mode=dynamic_event_mode, dynamic_information_mode=dynamic_information_mode, task_data=task_data, gt_data=gt_data)
     env = episode['env']
     map_world_binding = episode['binding']
+    max_steps = 250 if task_type == "itinerary" else 50
     if task_type == 'dynamic_replanning':
         event_snapshot = episode['events']
         proof_request_path = task_dir / 'counterfactual_proof_request.json'
@@ -141,11 +142,15 @@ def run_task(task_dir: str | Path, route_cache_path: str='', model_key: str='cli
             gt_data['_dynamic_proof_validation'] = validate_proof(read_json(proof_request_path), proof)
         else:
             gt_data['_dynamic_proof_validation'] = {'valid': False, 'errors': ['missing_dynamic_counterfactual_proof']}
+        if (gt_data["_dynamic_proof_validation"]["valid"]
+                and (proof.get("source") or {}).get("task_type") == "itinerary"):
+            saved_steps = ((recovery_record or {}).get("recovery_checkpoint") or {}).get("max_steps")
+            max_steps = 50 if saved_steps == 50 else 250
         if recovery_record is not None:
             saved_events = (recovery_record.get('evaluation_world_snapshot') or {}).get('dynamic_events') or {}
             if saved_events.get('ledger_sha256') and saved_events['ledger_sha256'] != event_snapshot.get('ledger_sha256'):
                 raise ValueError('Recovery frozen event ledger hash mismatch')
-    agent = LLMAgent(env, user_prompt, model_key=model_key, config_yaml=config_yaml, max_steps=250 if task_type == 'itinerary' else 50, input_images=_task_input_images(task_dir, task_data), task_type=task_type)
+    agent = LLMAgent(env, user_prompt, model_key=model_key, config_yaml=config_yaml, max_steps=max_steps, input_images=_task_input_images(task_dir, task_data), task_type=task_type)
     if recovery_record is not None:
         from test_runner.recover_task import verify_binding
         verify_binding(recovery_record, task_data, map_world_binding, dynamic_event_mode, read_json(task_dir / 'task_provenance.json') if (task_dir / 'task_provenance.json').exists() else {})

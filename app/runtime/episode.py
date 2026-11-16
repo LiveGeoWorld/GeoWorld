@@ -68,36 +68,39 @@ def load_episode(task_dir, *, route_cache_path='', world_path='', dynamic_event_
 
     # Dynamic tasks use a canonical event envelope. Legacy bare lists remain readable.
     if task_type == "dynamic_replanning":
-        env_events_path = task_dir / "env_events.json"
-        if env_events_path.exists():
-            task_events = read_json(env_events_path)
-        else:
-            task_events = gt_data.get("events", gt_data.get("disruptions", []))
-        from app.runtime.shared_events import load_world_events
-        world_events, own_events, event_snapshot = load_world_events(
-            task_dir, task_events, dynamic_event_mode=dynamic_event_mode)
-        env.load_dynamic_events(
-            world_events,
-            required_event_ids={event["event_id"] for event in own_events},
-        )
-
-        # Pre-v1 tasks provide `timestep`; v1 tasks provide `time_context`.
-        time_context = gt_data.get("time_context", task_data.get("time_context", {}))
-        if isinstance(time_context, dict):
-            task_timestep = time_context.get("episode_start", time_context.get("instruction_time", ""))
-        else:
-            task_timestep = ""
-        task_timestep = task_timestep or gt_data.get("timestep", "")
-        source_kind = (task_data.get("summary") or {}).get("base_task_type")
-        from app.runtime.planning_window import decision_deadline
-        source_kind = source_kind or (gt_data.get("source_task") or {}).get("task_type", "")
-        deadline = decision_deadline(time_context, source_kind, gt_data)
+        world_events, own_events, event_snapshot, task_timestep, deadline, source_kind = load_event_timeline(
+            task_dir, task_data, gt_data, dynamic_event_mode)
+        env.load_dynamic_events(world_events, required_event_ids={event["event_id"] for event in own_events})
         env.init_events(task_timestep, planning_deadline=deadline)
         env.dynamic_source_kind = source_kind
         event_snapshot["decision_window"] = {"start_time": task_timestep, "end_time": deadline}
         gt_data["_dynamic_events"] = own_events
 
     return {'env':env,'binding':map_world_binding,'task':task_data,'sandbox':gt_data,'events':event_snapshot}
+
+
+def load_event_timeline(task_dir, task_data, gt_data, dynamic_event_mode):
+    """Read the recorded event pool and decision window without loading Apps."""
+    env_events_path = task_dir / "env_events.json"
+    if env_events_path.exists():
+        task_events = read_json(env_events_path)
+    else:
+        task_events = gt_data.get("events", gt_data.get("disruptions", []))
+    from app.runtime.shared_events import load_world_events
+    world_events, own_events, event_snapshot = load_world_events(
+        task_dir, task_events, dynamic_event_mode=dynamic_event_mode)
+    # Pre-v1 tasks provide `timestep`; v1 tasks provide `time_context`.
+    time_context = gt_data.get("time_context", task_data.get("time_context", {}))
+    if isinstance(time_context, dict):
+        task_timestep = time_context.get("episode_start", time_context.get("instruction_time", ""))
+    else:
+        task_timestep = ""
+    task_timestep = task_timestep or gt_data.get("timestep", "")
+    source_kind = (task_data.get("summary") or {}).get("base_task_type")
+    from app.runtime.planning_window import decision_deadline
+    source_kind = source_kind or (gt_data.get("source_task") or {}).get("task_type", "")
+    deadline = decision_deadline(time_context, source_kind, gt_data)
+    return world_events, own_events, event_snapshot, task_timestep, deadline, source_kind
 
 
 def event_checkpoints(env):

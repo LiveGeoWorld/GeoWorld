@@ -62,7 +62,7 @@ class TaskGenerator:
         cfg = self.config
 
         unsupported = [kind for kind, count in self._resolve_type_counts().items()
-                       if count > 0 and kind not in {'place_grounding', 'place_discovery', 'route_planning', 'multi_entity', 'safety_planning', 'region_aware', 'itinerary'}]
+                       if count > 0 and kind not in {'place_grounding', 'place_discovery', 'route_planning', 'multi_entity', 'safety_planning', 'region_aware', 'itinerary', 'dynamic_replanning'}]
         if unsupported:
             raise NotImplementedError('Pending migration and integration: ' + ', '.join(unsupported))
 
@@ -779,7 +779,7 @@ def _setup_task_log(log_path: Path) -> None:
 
 # ── CLI ──
 
-def main():
+def main(argv=None):
     import argparse
 
     parser = argparse.ArgumentParser(
@@ -849,7 +849,7 @@ Examples:
     parser.add_argument("--region-preflight-seed", type=int, default=None,
                         help="Batch seed reserved by the accepted Region cost preflight.")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not 0 <= args.infeasible_percent <= 100:
         parser.error("--infeasible-percent must be an integer from 0 to 100")
