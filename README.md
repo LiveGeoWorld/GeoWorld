@@ -56,6 +56,15 @@ To build a city from geographic sources, configure your providers, create an emp
 
 LiveGeo contains **1,088 static tasks and 149 matched dynamic tasks** across seven categories. The task data is released in [LiveGeo-benchmark](https://github.com/LiveGeoWorld/LiveGeo-benchmark).
 
+From the repository root, import the LiveGeo ZIP and start GeoWorld.
+
+```bash
+python -m tools.import_livegeo /path/to/LiveGeo.zip
+python -m vis.server --world-id world_002 --port 8769
+```
+
+Open <http://localhost:8769/tasks/> to browse the imported tasks.
+
 | Level | Task | What the agent does |
 | --- | --- | --- |
 | Atomic | Grounding | Identify a place from visual or textual clues. |

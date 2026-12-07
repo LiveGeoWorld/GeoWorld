@@ -56,6 +56,15 @@ python -m vis.demo --port 8769
 
 LiveGeo 覆盖七类任务，包含 **1,088 个静态任务和 149 个配对动态任务**。任务数据发布在 [LiveGeo-benchmark](https://github.com/LiveGeoWorld/LiveGeo-benchmark)。
 
+在仓库根目录导入 LiveGeo ZIP，然后启动 GeoWorld。
+
+```bash
+python -m tools.import_livegeo /path/to/LiveGeo.zip
+python -m vis.server --world-id world_002 --port 8769
+```
+
+打开 <http://localhost:8769/tasks/> 浏览导入的题目。
+
 | 层级 | 任务 | 智能体需要完成什么 |
 | --- | --- | --- |
 | 原子任务 | 地点定位（Grounding） | 根据图像或文字线索识别地点。 |
