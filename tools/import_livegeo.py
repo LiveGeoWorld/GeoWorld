@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 import gzip
 import hashlib
@@ -324,14 +324,15 @@ def event_warnings(files: ImportFiles, folders: list[PurePosixPath]) -> Counter:
             version = int(str(versions.get(city, context.get("city_version"))).lstrip("vV"))
             binding = f"{record['world_id']}/{city}/v{version}"
             if ledger not in ledgers:
-                ledgers[ledger] = {
-                    event["event_id"]: event.get("world_binding") for event in files.json(ledger)["events"]
-                }
+                bindings_by_event = defaultdict(set)
+                for event in files.json(ledger)["events"]:
+                    bindings_by_event[event["event_id"]].add(event.get("world_binding"))
+                ledgers[ledger] = bindings_by_event
             own = normalize_event_payload(files.json(events))
             recorded = ledgers[ledger]
             if any(event["event_id"] not in recorded for event in own):
                 problems["events absent from the frozen ledger"] += 1
-            elif any(recorded[event["event_id"]] != binding for event in own):
+            elif any(binding not in recorded[event["event_id"]] for event in own):
                 problems["events with mismatched city-version bindings"] += 1
         except (KeyError, TypeError, ValueError):
             problems["invalid replay evidence"] += 1
